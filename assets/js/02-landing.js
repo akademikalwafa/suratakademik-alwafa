@@ -247,6 +247,15 @@
             API.kirim('verifikasiDokumen', { nomor: nomor }).then(function (r) {
               UI.sibuk(btn, false);
               if (!r.success) { hasil.innerHTML = '<div class="notice danger mt2">' + ik('alert', 17) + '<span>' + F.esc(r.message) + '</span></div>'; return; }
+              if (!r.data.valid && r.data.diganti) {   // v3.6: nomor lama yang sudah dikoreksi
+                hasil.innerHTML = '<div class="notice warn mt2">' + ik('alert', 17) +
+                  '<span><b>Nomor ini sudah tidak berlaku.</b> Dokumen telah dikoreksi BAAK dan diganti dengan nomor ' +
+                  '<b class="mono">' + F.esc(r.data.nomorBaru) + '</b>.</span></div>' +
+                  '<dl class="kv mt2"><dt>Jenis Dokumen</dt><dd>' + F.esc(r.data.jenis) + '</dd>' +
+                  '<dt>Nama</dt><dd>' + F.esc(r.data.nama) + '</dd><dt>NIM</dt><dd class="mono">' + F.esc(r.data.nim) + '</dd>' +
+                  '<dt>Nomor Pengganti</dt><dd class="mono">' + F.esc(r.data.nomorBaru) + '</dd></dl>';
+                return;
+              }
               if (!r.data.valid) {
                 hasil.innerHTML = '<div class="notice danger mt2">' + ik('xCircle', 17) +
                   '<span><b>Tidak ditemukan.</b> Nomor dokumen tidak terdaftar atau belum disahkan BAAK.</span></div>';

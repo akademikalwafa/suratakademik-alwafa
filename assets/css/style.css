@@ -1511,3 +1511,29 @@ table.tbl tr:last-child td { border-bottom: none; }
   #screen-mhs .page-head .crumb .cur { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 }
 @media (max-width: 720px) { .lp-judul { margin-bottom: 14px; } }
+
+/* ==========================================================================
+   v3.6 (Revisi 8) — Nomor Terakhir Dipakai & Koreksi Data
+   ========================================================================== */
+.nomor-terakhir summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; }
+.nomor-terakhir summary::-webkit-details-marker { display: none; }
+.nomor-terakhir summary .bold { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.nt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding: 0 18px 16px; }
+.nt-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface-2); min-width: 0; }
+.nt-item.manual { border-style: dashed; }
+.nt-item, .nt-item .mono { overflow-wrap: anywhere; word-break: break-word; }
+.nt-item .nt-l { font-size: 12px; color: var(--text-3); font-weight: 600; line-height: 1.35; }
+.nt-item .nt-v { font-size: 13.5px; font-weight: 700; margin: 4px 0 2px; word-break: break-all; }
+.ko-box { border-top: 1px dashed var(--line); padding-top: 10px; }
+.ko-sec { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.ko-sec h4 { font-size: 13px; margin: 0 0 10px; }
+.ko-dok { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: start; padding: 10px 0; border-top: 1px dashed var(--line); }
+.ko-dok:first-of-type { border-top: none; padding-top: 0; }
+.ko-riwayat { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+.ko-riw-item + .ko-riw-item { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; }
+.ko-riw-item ul { margin: 4px 0 0 18px; padding: 0; }
+@media (max-width: 640px) {
+  .nt-grid { grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 12px 12px; }
+  .nomor-terakhir summary { padding: 12px 14px; }
+  .ko-dok .grid-2 { grid-template-columns: 1fr; }
+}

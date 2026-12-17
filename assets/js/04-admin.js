@@ -165,6 +165,344 @@
       if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(s)) return F.tgl(s);
       return s;
     },
+    /* ================================================================
+       v3.6 (Revisi 8) — lembar per jenis, nomor terakhir, koreksi data
+       ================================================================ */
+    dukungKoreksi: function () { return !!(A.D && A.D.fitur && A.D.fitur.koreksi); },
+
+    /** Varian lembar penilaian dari kode / nama dokumen: 'KUANT' | 'KUAL' | ''. */
+    varianDok: function (kode, nama) {
+      var k = String(kode || '').toUpperCase(), n = String(nama || '').toLowerCase();
+      if (/KUANT/.test(k) || /kuantitatif/.test(n)) return 'KUANT';
+      if (/KUAL/.test(k) || /kualitatif/.test(n)) return 'KUAL';
+      return '';
+    },
+    alurDok: function (kode) {
+      var d = ((A.D && A.D.master.dokumen) || []).filter(function (x) { return x.kode === kode; })[0];
+      if (d && d.alur) return d.alur;
+      return /^F_NILAI_SEMPRO/.test(kode) ? 'SEMPRO_JADWAL' : (/^F_NILAI_SIDANG/.test(kode) ? 'SIDANG_JADWAL' : '');
+    },
+    isLembar: function (kode) { var a = A.alurDok(kode); return a === 'SEMPRO_JADWAL' || a === 'SIDANG_JADWAL'; },
+    /** Hanya lembar penilaian yang sesuai jenis penelitian (cadangan bila backend < 3.6). */
+    saringLembar: function (dok, jenis) {
+      var target = /^kuan/i.test(String(jenis || '')) ? 'KUANT' : 'KUAL';
+      var tanpa = function (k) { return String(k).replace(/_?KUA(?:NT|L)(?:ITATIF)?(?=_|$)/i, ''); };
+      var no = function (x) { var m = String(x.nama || '').match(/penguji\s*(\d)/i) || tanpa(x.kode).match(/(\d)(?!.*\d)/); return m ? m[1] : '0'; };
+      var cocok = (dok || []).filter(function (x) { return A.isLembar(x.kode) && A.varianDok(x.kode, x.nama) === target; });
+      return (dok || []).filter(function (x) {
+        if (!A.isLembar(x.kode)) return true;
+        var v = A.varianDok(x.kode, x.nama);
+        if (v) return v === target;
+        return !cocok.some(function (t) {
+          return tanpa(t.kode) === x.kode || (/penilaian/i.test(x.nama || '') && /penilaian/i.test(t.nama || '') &&
+            A.alurDok(x.kode) === A.alurDok(t.kode) && no(x) === no(t));
+        });
+      });
+    },
+    badgeVarian: function (d) {
+      if (d.alur !== 'SEMPRO_JADWAL' && d.alur !== 'SIDANG_JADWAL') return '';
+      var v = A.varianDok(d.kode, d.nama);
+      return v
+        ? ' <span class="badge ' + (v === 'KUANT' ? 'badge-blue' : 'badge-amber') + '">Penelitian ' + (v === 'KUANT' ? 'Kuantitatif' : 'Kualitatif') + '</span>'
+        : ' <span class="badge badge-gray" title="Dipakai bila tidak ada versi khusus untuk jenis penelitian mahasiswa">Lembar umum</span>';
+    },
+
+    /** Isian nomor yang diketik manual (mis. No. SK Yudisium)? */
+    polaNomor: function (nama, label) {
+      return /(^|_)(no|nomor|nmr)(_|$)|nomor|^sk_|_sk$/i.test(String(nama || '')) || /\bno\.?\s|\bnomor\b|\bno\b/i.test(String(label || ''));
+    },
+    hintTerakhir: function (nama, label) {
+      var ni = A.D && A.D.nomorInfo;
+      if (!ni || !ni.isian || !A.polaNomor(nama, label)) return '';
+      var x = ni.isian[nama];
+      if (!x) return '';
+      return 'Terakhir diisi: ' + x.nilai + ' (' + (x.nama || x.nim) + (x.tanggal ? ', ' + F.tgl(x.tanggal, true) : '') + ')';
+    },
+    gabungBantuan: function (a, b) { return [a, b].filter(Boolean).join(' • '); },
+
+    /** Kartu "Nomor Terakhir Dipakai" pada setiap menu persetujuan. */
+    htmlNomorTerakhir: function (cfg) {
+      var ni = A.D && A.D.nomorInfo;
+      if (!ni || !ni.dokumen) return '';
+      var alur = cfg.set.slice();
+      if (cfg.set.indexOf('SIDANG') >= 0) alur.push('SIDANG_IPK', 'SIDANG_JADWAL');
+      if (cfg.set.indexOf('SEMPRO') >= 0) alur.push('SEMPRO_JADWAL');
+      var isi = [];
+      (A.D.master.dokumen || []).forEach(function (d) {
+        if (!d.pakaiNomor || !d.statusAktif || alur.indexOf(d.alur) < 0) return;
+        var x = ni.dokumen[d.kode] || {};
+        isi.push('<div class="nt-item"><div class="nt-l">' + F.esc(d.nama) + '</div>' +
+          '<div class="nt-v mono">' + (x.nomor ? F.esc(x.nomor) : '<span class="muted" style="font-weight:500">belum pernah terbit</span>') + '</div>' +
+          (x.nomor ? '<div class="tiny muted">' + F.esc(x.nama || x.nim || '') + (x.tanggal ? ' • ' + F.tgl(x.tanggal, true) : '') + '</div>' : '') +
+          (x.berikut ? '<div class="tiny mt1">Berikutnya: <span class="mono">' + F.esc(x.berikut) + '</span></div>' : '') + '</div>');
+      });
+      var sudah = {};
+      alur.forEach(function (a) {
+        A.fieldAdmin(a, false).forEach(function (f) {
+          if (sudah[f.nama]) return;
+          sudah[f.nama] = true;
+          var h = (ni.isian || {})[f.nama];
+          if (!h || !A.polaNomor(f.nama, f.label)) return;
+          isi.push('<div class="nt-item manual"><div class="nt-l">' + F.esc(f.label) + ' <span class="badge badge-gray">diketik manual</span></div>' +
+            '<div class="nt-v mono">' + F.esc(h.nilai) + '</div>' +
+            '<div class="tiny muted">' + F.esc(h.nama || h.nim || '') + (h.tanggal ? ' • ' + F.tgl(h.tanggal, true) : '') + '</div></div>');
+        });
+      });
+      if (!isi.length) return '';
+      return '<details class="card mb3 nomor-terakhir" data-nt' + (window.innerWidth > 760 ? ' open' : '') + '>' +
+        '<summary><div><div class="bold">' + ik('list', 15) + ' Nomor Terakhir Dipakai</div>' +
+        '<div class="tiny muted">Acuan saat mengetik nomor surat secara manual — diperbarui setiap kali dokumen terbit.</div></div>' +
+        '<span class="badge badge-gray">' + isi.length + '</span></summary>' +
+        '<div class="nt-grid">' + isi.join('') + '</div></details>';
+    },
+
+    /** Riwayat koreksi sebuah pengajuan (tersimpan di dataJson._koreksi). */
+    htmlRiwayatKoreksi: function (daftar) {
+      if (!daftar || !daftar.length) return '';
+      return '<div class="ko-riwayat mt2"><div class="tiny muted mb1">' + ik('edit', 12) + ' Riwayat koreksi (' + daftar.length + ')</div>' +
+        daftar.slice().reverse().map(function (x) {
+          return '<div class="ko-riw-item"><div class="small"><b>' + F.esc(F.tglJam(x.waktu)) + '</b> • ' + F.esc(x.oleh || '-') +
+            ' — <i>' + F.esc(x.alasan || '') + '</i></div><ul class="tiny">' + (x.ubah || []).map(function (u) { return '<li>' + F.esc(u) + '</li>'; }).join('') +
+            '</ul></div>';
+        }).join('') + '</div>';
+    },
+
+    /* ----------------------------------------------- FORM KOREKSI DATA */
+    bukaKoreksi: function (cfg, r) {
+      var d = r.data || {};
+      var dosen = (A.D.master.dosen || []).filter(function (x) { return x.statusAktif; });
+      var dosenNidn = dosen.filter(function (x) { return String(x.kategori).toUpperCase() === 'NIDN'; });
+      var PASANG = { pengujiId: 'pengujiNama', pembimbingId: 'pembimbing', penguji1Id: 'penguji1', penguji2Id: 'penguji2', penguji3Id: 'penguji3', dosenId: 'dosen' };
+      var NAMA_D = ['pengujiNama', 'pembimbing', 'penguji1', 'penguji2', 'penguji3', 'dosen'];
+      var LUAS = /^(judul|judulFinal|keperluan|alamat|alamatInstansi|keterangan|catatan|catatanRevisi)$/;
+      var awal = {};
+      var labelDosen = function (x) { return x.nama + (x.nidn ? ' (NIDN: ' + x.nidn + ')' : ''); };
+      var idDariNama = function (nama, daftar) {
+        var n = String(nama || '');
+        var h = daftar.filter(function (x) { return n && (n === labelDosen(x) || n.indexOf(x.nama) === 0); })[0];
+        return h ? h.id : '';
+      };
+      function pilihDosen(attr, k, daftar, idPilih, lbl) {
+        return '<div class="field"><label>' + F.esc(lbl) + '</label><select class="select" ' + attr + '="' + F.esc(k) + '">' +
+          '<option value="">— Pilih dosen —</option>' + daftar.map(function (x) {
+            return '<option value="' + F.esc(x.id) + '"' + (x.id === idPilih ? ' selected' : '') + '>' + F.esc(labelDosen(x)) + '</option>';
+          }).join('') + '</select></div>';
+      }
+      function isian(k, v, lbl) {
+        var val = String(v === null || v === undefined ? '' : v), id = 'ko-d-' + k, ctl;
+        awal['d:' + k] = val;
+        if (k === 'jenisPenelitian') {
+          ctl = '<select class="select" id="' + id + '" data-ko-d="' + k + '">' + ['Kualitatif', 'Kuantitatif'].map(function (o) {
+            return '<option' + (o.toLowerCase() === val.toLowerCase() ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>';
+        } else if ((/^tanggal/i.test(k) || /^\d{4}-\d{2}-\d{2}/.test(val)) && F.inputTgl(val)) {
+          awal['d:' + k] = F.inputTgl(val);
+          ctl = '<input class="input" type="date" id="' + id + '" data-ko-d="' + k + '" value="' + F.inputTgl(val) + '">';
+        } else if (LUAS.test(k) || val.length > 70) {
+          ctl = '<textarea class="textarea" id="' + id + '" data-ko-d="' + k + '" maxlength="1000" rows="2">' + F.esc(val) + '</textarea>';
+        } else {
+          ctl = '<input class="input" id="' + id + '" data-ko-d="' + k + '" maxlength="300" value="' + F.esc(val) + '">';
+        }
+        return '<div class="field"><label for="' + id + '">' + F.esc(lbl || S.Mahasiswa.labelField(k)) + '</label>' + ctl + '</div>';
+      }
+
+      // 1) Data isian mahasiswa
+      var kunciData = Object.keys(d).filter(function (k) {
+        var v = d[k];
+        return v !== null && typeof v !== 'object' && typeof v !== 'boolean' && !/^_|FileId$|Url$|^(setuju|skKirim|idPengajuanMagang)$/.test(k) &&
+          NAMA_D.indexOf(k) < 0 && !PASANG[k];
+      });
+      var htmlData = kunciData.map(function (k) { return isian(k, d[k]); }).join('');
+      Object.keys(PASANG).forEach(function (k) {
+        if (!(k in d)) return;
+        awal['o:' + k] = String(d[k] || '');
+        var LBL_D = { pengujiId: 'Dosen Penguji Sempro', pembimbingId: 'Dosen Pembimbing', penguji1Id: 'Penguji 1', penguji2Id: 'Penguji 2', penguji3Id: 'Penguji 3', dosenId: 'Dosen Pengampu' };
+        htmlData += pilihDosen('data-ko-dosen', k, k === 'dosenId' ? dosen : dosenNidn, String(d[k] || ''), LBL_D[k] || k);
+      });
+
+      // 2) Penguji, jadwal & IPK
+      var pg = r.penguji, htmlPg = '';
+      if (pg && (r.jenis === 'SIDANG' || r.jenis === 'SEMPRO')) {
+        var sid = r.jenis === 'SIDANG';
+        ['penguji1', 'penguji2', 'penguji3'].slice(0, sid ? 3 : 1).forEach(function (f, i) {
+          var idP = idDariNama(pg[f], dosenNidn);
+          awal['p:' + f + 'Id'] = idP;
+          htmlPg += pilihDosen('data-ko-pg', f + 'Id', dosenNidn, idP, sid ? 'Penguji ' + (i + 1) : 'Dosen Penguji Seminar Proposal');
+        });
+        awal['p:tanggalJadwal'] = F.inputTgl(pg.tanggalJadwal); awal['p:jamJadwal'] = pg.jamJadwal || ''; awal['p:jamSelesai'] = pg.jamSelesai || ''; awal['p:ruang'] = pg.ruang || '';
+        htmlPg += '<div class="field"><label>Tanggal ' + (sid ? 'Sidang' : 'Seminar') + '</label><input class="input" type="date" data-ko-pg="tanggalJadwal" value="' + awal['p:tanggalJadwal'] + '"></div>' +
+          '<div class="grid-2"><div class="field"><label>Jam — dari</label><input class="input" type="time" data-ko-pg="jamJadwal" value="' + F.esc(awal['p:jamJadwal']) + '"></div>' +
+          '<div class="field"><label>Sampai</label><input class="input" type="time" data-ko-pg="jamSelesai" value="' + F.esc(awal['p:jamSelesai']) + '"></div></div>' +
+          '<div class="field"><label>Tempat / Ruang / Media</label><input class="input" data-ko-pg="ruang" maxlength="120" value="' + F.esc(awal['p:ruang']) + '"></div>';
+        if (sid) {
+          awal['p:ipk'] = pg.ipk ? Number(String(pg.ipk).replace(',', '.')).toFixed(2) : '';
+          htmlPg += '<div class="grid-2"><div class="field"><label>IPK</label><input class="input mono" data-ko-pg="ipk" inputmode="decimal" maxlength="4" placeholder="3.67" value="' + F.esc(awal['p:ipk']) + '"></div>' +
+            '<div class="field"><label>Predikat <span class="muted">(otomatis)</span></label><input class="input" data-ko-predikat readonly style="background:var(--surface)" value="' + F.esc(pg.predikat || '') + '"></div></div>';
+        }
+      }
+
+      // 3) Isian admin & isian tambahan template
+      var alurAdm = [r.jenis].concat(r.jenis === 'SIDANG' ? ['SIDANG_IPK', 'SIDANG_JADWAL'] : (r.jenis === 'SEMPRO' ? ['SEMPRO_JADWAL'] : []));
+      var defAdm = [], sudahAdm = {};
+      var adm = d._admin || {};
+      alurAdm.forEach(function (a) { A.fieldAdmin(a, false).forEach(function (f) { if (!sudahAdm[f.nama]) { sudahAdm[f.nama] = true; defAdm.push(f); } }); });
+      Object.keys(adm).forEach(function (k) { if (!sudahAdm[k] && typeof adm[k] !== 'object') { sudahAdm[k] = true; defAdm.push({ nama: k, label: k.replace(/_/g, ' '), tipe: 'text', opsi: [] }); } });
+      defAdm = defAdm.filter(function (f) { return ['ipk', 'predikat', 'hari_yudisium'].indexOf(f.nama) < 0; }).map(function (f) {
+        var g = Object.assign({}, f);
+        g.wajib = false;
+        g.nilai = adm[f.nama] === undefined ? '' : String(adm[f.nama]);
+        awal['a:' + f.nama] = g.nilai;
+        return g;
+      });
+      var labelPh = {};
+      (A.D.master.peta || []).forEach(function (x) { if (x.label && !labelPh[x.placeholder]) labelPh[x.placeholder] = x.label; });
+      var dyn = d._dinamis || {};
+      var defDyn = Object.keys(dyn).filter(function (k) { return typeof dyn[k] !== 'object' && !/Id$|Url$/.test(k); }).map(function (k) {
+        awal['y:' + k] = String(dyn[k]);
+        return { nama: k, label: labelPh[k] || k.replace(/_/g, ' '), tipe: 'text', opsi: [], nilai: String(dyn[k]) };
+      });
+
+      // 4) Dokumen yang diterbitkan ulang
+      var ni = (A.D.nomorInfo || {}).dokumen || {};
+      var dok = (r.dokumen || []);
+      var htmlDok = dok.length ? dok.map(function (x) {
+        var bernomor = x.nomor && String(x.nomor).charAt(0) !== '-';
+        var tglAsli = F.inputTgl(x.tanggalAsli || x.tanggal);
+        var tr = ni[x.kode] && ni[x.kode].nomor && ni[x.kode].nomor !== x.nomor ? ni[x.kode].nomor : '';
+        return '<div class="ko-dok"><input type="checkbox" data-ko-dok="' + F.esc(x.kode) + '" checked style="margin-top:4px">' +
+          '<div style="min-width:0"><div class="bold small">' + F.esc(x.nama) + ' ' +
+          (x.tampilMahasiswa ? '<span class="badge badge-green">Tampil di mahasiswa</span>' : '<span class="badge badge-gray">' + ik('lock', 10) + ' Khusus admin</span>') + '</div>' +
+          '<div class="grid-2 mt1">' +
+          (bernomor ? '<div class="field" style="margin:0"><label class="tiny">Nomor</label><input class="input mono" data-ko-nomor="' + F.esc(x.kode) + '" maxlength="80" value="' + F.esc(x.nomor) + '">' +
+            (tr ? '<div class="hint">Nomor terakhir jenis ini: <span class="mono">' + F.esc(tr) + '</span></div>' : '') + '</div>'
+            : '<div class="tiny muted" style="align-self:center">Tanpa nomor surat</div>') +
+          '<div class="field" style="margin:0"><label class="tiny">Tanggal pada dokumen</label><input class="input" type="date" data-ko-tgl="' + F.esc(x.kode) + '" value="' + tglAsli + '">' +
+          '<div class="hint">Tanggal asli: ' + F.esc(F.tgl(x.tanggalAsli || x.tanggal)) + '</div></div>' +
+          '</div></div></div>';
+      }).join('') : '<div class="small muted">Belum ada dokumen terbit — perubahan hanya menyimpan data.</div>';
+
+      var sec = function (judul, isi) { return isi ? '<div class="ko-sec"><h4>' + judul + '</h4>' + isi + '</div>' : ''; };
+      awal.tglProses = F.inputTgl(r.tanggalProses);
+      UI.modal({
+        judul: 'Koreksi Data & Terbitkan Ulang',
+        sub: (r.jenisLabel || r.jenis) + ' — ' + r.nama + ' (' + r.nim + ')',
+        lebar: true,
+        isi:
+          '<div class="notice mb2" style="font-size:12.5px">' + ik('info', 16) + '<span>Ubah hanya yang keliru. Dokumen terpilih dibuat ulang dengan data baru — ' +
+          'nomor & tanggal mengikuti isian di bawah (bawaan: nomor & tanggal asli). Dokumen yang sudah tampil di akun mahasiswa langsung terganti.</span></div>' +
+          sec('Data Pengajuan', htmlData) +
+          sec('Penguji, Jadwal &amp; IPK', htmlPg) +
+          (defAdm.length ? sec('Isian Admin', '<div data-ko-adm>' + S.Form.render(defAdm, { prefix: 'ko-a', tanpaKotak: true, dosen: (A.D.master.dosen || []) }) + '</div>') : '') +
+          (defDyn.length ? sec('Isian Tambahan Template', '<div data-ko-dyn>' + S.Form.render(defDyn, { prefix: 'ko-y', tanpaKotak: true }) + '</div>') : '') +
+          sec('Tanggal Persetujuan (ACC)', '<div class="field" style="margin:0"><input class="input" type="date" data-ko-proses value="' + awal.tglProses + '">' +
+            '<div class="hint">Tercatat ' + F.esc(F.tglJam(r.tanggalProses)) + ' oleh ' + F.esc(r.prosesOleh || '-') + '.</div></div>') +
+          sec('Dokumen yang Diterbitkan Ulang', htmlDok +
+            (r.jenis === 'REVISI_SIDANG' ? '<label class="check mt2"><input type="checkbox" data-ko-sidang><span>Terbitkan ulang juga <b>SKL, SK Kelulusan &amp; Lembar Pengesahan</b> (menu Sidang Skripsi) agar judul final baru ikut tercetak.</span></label>' : '')) +
+          '<label class="check mb2"><input type="checkbox" data-ko-kabari checked><span>Kabari mahasiswa (WA/email) bila dokumen yang diperbarui tampil di akunnya.</span></label>' +
+          '<div class="field"><label>Alasan Koreksi <span class="req">*</span></label>' +
+          '<textarea class="textarea" data-ko-alasan maxlength="300" placeholder="Contoh: salah ketik IPK dan nomor SKK saat input."></textarea>' +
+          '<div class="hint">Tercatat di riwayat koreksi pengajuan &amp; Log Aktivitas.</div></div>',
+        kaki: '<button class="btn btn-ghost" data-tutup>Batal</button><button class="btn btn-primary" data-ko-simpan>' + ik('refresh', 15) + 'Simpan Koreksi &amp; Terbitkan Ulang</button>',
+        siap: function (box) {
+          var inIpk = box.querySelector('[data-ko-pg="ipk"]'), outPred = box.querySelector('[data-ko-predikat]');
+          if (inIpk && outPred) inIpk.oninput = function () { outPred.value = A.predikat(inIpk.value) || ''; };
+          var cbS = box.querySelector('[data-ko-sidang]'), inJ = box.querySelector('[data-ko-d="judulFinal"]');
+          if (cbS && inJ) inJ.addEventListener('input', function () { cbS.checked = inJ.value.trim() !== awal['d:judulFinal']; });
+          box.querySelector('[data-ko-simpan]').onclick = function (ev) {
+            var p = { id: r.id, data: {}, dosen: {}, adminData: {}, dinamis: {}, penugasan: {}, dokumen: [] };
+            Array.prototype.forEach.call(box.querySelectorAll('[data-ko-d]'), function (x) {
+              var k = x.getAttribute('data-ko-d'), v = String(x.value || '').trim();
+              if (v !== String(awal['d:' + k] || '').trim()) p.data[k] = v;
+            });
+            Array.prototype.forEach.call(box.querySelectorAll('[data-ko-dosen]'), function (x) {
+              var k = x.getAttribute('data-ko-dosen');
+              if (x.value && x.value !== awal['o:' + k]) p.dosen[k] = x.value;
+            });
+            Array.prototype.forEach.call(box.querySelectorAll('[data-ko-pg]'), function (x) {
+              var k = x.getAttribute('data-ko-pg'), v = String(x.value || '').trim();
+              if (v !== String(awal['p:' + k] || '')) p.penugasan[k] = v;
+            });
+            var bA = box.querySelector('[data-ko-adm]'), bY = box.querySelector('[data-ko-dyn]');
+            if (bA) { var va = S.Form.ambil(bA); Object.keys(va).forEach(function (k) { if (va[k] !== String(awal['a:' + k] || '').trim()) p.adminData[k] = va[k]; }); }
+            if (bY) { var vy = S.Form.ambil(bY); Object.keys(vy).forEach(function (k) { if (vy[k] !== String(awal['y:' + k] || '').trim()) p.dinamis[k] = vy[k]; }); }
+            var tp = box.querySelector('[data-ko-proses]').value;
+            if (tp && tp !== awal.tglProses) p.tanggalProses = tp;
+            Array.prototype.forEach.call(box.querySelectorAll('[data-ko-dok]'), function (c) {
+              var kode = c.getAttribute('data-ko-dok'), o = { kode: kode, terbit: c.checked };
+              var n = box.querySelector('[data-ko-nomor="' + kode + '"]'), t = box.querySelector('[data-ko-tgl="' + kode + '"]');
+              if (n) o.nomor = n.value.trim();
+              if (t && t.value) o.tanggal = t.value;
+              p.dokumen.push(o);
+            });
+            p.kabari = box.querySelector('[data-ko-kabari]').checked;
+            if (cbS) p.ikutSidang = cbS.checked;
+            p.alasan = box.querySelector('[data-ko-alasan]').value.trim();
+            if (p.alasan.length < 5) return UI.toast('Tuliskan alasan koreksi (minimal 5 karakter).', 'error');
+            if (p.penugasan.ipk !== undefined && p.penugasan.ipk !== '' && !/^\d(\.\d{1,2})?$/.test(p.penugasan.ipk.replace(',', '.'))) return UI.toast('IPK harus angka 0.00 – 4.00.', 'error');
+            var btn = ev.currentTarget;
+            UI.sibuk(btn, true, 'Menyimpan koreksi…');
+            API.kirim('koreksiPengajuan', p).then(function (res) {
+              UI.sibuk(btn, false);
+              if (!res.success) return UI.toast(res.message, 'error');
+              UI.tutupModal();
+              UI.toast(res.message, 'ok', 'Koreksi Data');
+              A._segarDetail = { id: r.id, sampai: Date.now() + 30000 };
+              A.prosesLatar([r.id]);
+            });
+          };
+        }
+      });
+    },
+
+    bukaKoreksiKelulusan: function (k) {
+      var awal = { tahap2Jurnal: k.tahap2Jurnal || '', tahap2JudulJurnal: k.tahap2JudulJurnal || '', tahap2Link: k.tahap2Link || '' };
+      var dok = (k.dokumen || []);
+      UI.modal({
+        judul: 'Koreksi Administrasi Kelulusan',
+        sub: k.nama + ' (' + k.nim + ')',
+        isi:
+          '<div class="notice mb2" style="font-size:12.5px">' + ik('info', 16) + '<span>Judul Skripsi Final dikoreksi lewat menu <b>Revisi Sidang Skripsi → Koreksi Data</b> ' +
+          'agar SKL &amp; Lembar Pengesahan ikut berubah.</span></div>' +
+          '<div class="field"><label>Judul Skripsi Final</label><div class="input" style="background:var(--surface);height:auto;min-height:40px">' + F.esc(k.judulFinal || '-') + '</div></div>' +
+          '<div class="field"><label>Judul Jurnal</label><textarea class="textarea" data-kk="tahap2JudulJurnal" maxlength="300" rows="2">' + F.esc(awal.tahap2JudulJurnal) + '</textarea></div>' +
+          '<div class="field"><label>Nama Jurnal / Lembaga Penerbit</label><input class="input" data-kk="tahap2Jurnal" maxlength="150" value="' + F.esc(awal.tahap2Jurnal) + '"></div>' +
+          '<div class="field"><label>Tautan Publikasi / DOI</label><input class="input" data-kk="tahap2Link" maxlength="300" value="' + F.esc(awal.tahap2Link) + '"></div>' +
+          (dok.length ? '<div class="ko-sec"><h4>Dokumen yang Diterbitkan Ulang</h4>' + dok.map(function (x) {
+            return '<div class="ko-dok"><input type="checkbox" data-ko-dok="' + F.esc(x.kode) + '" checked style="margin-top:4px"><div style="min-width:0">' +
+              '<div class="bold small">' + F.esc(x.nama) + '</div>' +
+              '<div class="field mt1" style="margin-bottom:0"><label class="tiny">Tanggal pada dokumen</label><input class="input" type="date" data-ko-tgl="' + F.esc(x.kode) + '" value="' + F.inputTgl(x.tanggalAsli || x.tanggal) + '">' +
+              '<div class="hint">Tanggal asli: ' + F.esc(F.tgl(x.tanggalAsli || x.tanggal)) + '</div></div></div></div>';
+          }).join('') + '</div>' : '') +
+          '<label class="check mb2"><input type="checkbox" data-ko-kabari checked><span>Kabari mahasiswa (WA/email) bila dokumen yang diperbarui tampil di akunnya.</span></label>' +
+          '<div class="field"><label>Alasan Koreksi <span class="req">*</span></label><textarea class="textarea" data-ko-alasan maxlength="300" placeholder="Contoh: judul jurnal kurang lengkap."></textarea></div>',
+        kaki: '<button class="btn btn-ghost" data-tutup>Batal</button><button class="btn btn-primary" data-ko-simpan>' + ik('refresh', 15) + 'Simpan Koreksi</button>',
+        siap: function (box) {
+          box.querySelector('[data-ko-simpan]').onclick = function (ev) {
+            var p = { nim: k.nim, dokumen: [] };
+            Array.prototype.forEach.call(box.querySelectorAll('[data-kk]'), function (x) {
+              var f = x.getAttribute('data-kk'), v = x.value.trim();
+              if (v !== awal[f]) p[f] = v;
+            });
+            Array.prototype.forEach.call(box.querySelectorAll('[data-ko-dok]'), function (c) {
+              var kode = c.getAttribute('data-ko-dok'), t = box.querySelector('[data-ko-tgl="' + kode + '"]');
+              p.dokumen.push({ kode: kode, terbit: c.checked, tanggal: t ? t.value : '' });
+            });
+            p.kabari = box.querySelector('[data-ko-kabari]').checked;
+            p.alasan = box.querySelector('[data-ko-alasan]').value.trim();
+            if (p.alasan.length < 5) return UI.toast('Tuliskan alasan koreksi (minimal 5 karakter).', 'error');
+            var btn = ev.currentTarget;
+            UI.sibuk(btn, true, 'Menyimpan koreksi…');
+            API.kirim('koreksiKelulusan', p).then(function (res) {
+              UI.sibuk(btn, false);
+              if (!res.success) return UI.toast(res.message, 'error');
+              UI.tutupModal();
+              UI.toast(res.message, 'ok', 'Koreksi Data');
+              A.prosesLatar([k.nim]);
+            });
+          };
+        }
+      });
+    },
+
     badgeKelas: function (k) {
       var l = A.labelKelas(k);
       if (!l) return '<span class="tiny muted">—</span>';
@@ -806,7 +1144,9 @@
       if (!el) return;
       var d = A.D;
       var detailLama = el.querySelector('[data-detail]');
-      var isianLama = detailLama && detailLama.getAttribute('data-untuk') === A.pilih[cfg.k] ? A.ambilIsian(detailLama) : null;
+      // v3.6: sesudah koreksi, isian panel mengikuti data baru (bukan nilai lama yang masih tertera)
+      var segarKoreksi = A._segarDetail && A._segarDetail.id === A.pilih[cfg.k] && Date.now() < A._segarDetail.sampai;
+      var isianLama = detailLama && !segarKoreksi && detailLama.getAttribute('data-untuk') === A.pilih[cfg.k] ? A.ambilIsian(detailLama) : null;
 
       var cocokJenis = function (r) { return cfg.set.indexOf(r.jenis) >= 0; };
       var menunggu = (d.antrean || []).filter(cocokJenis);
@@ -881,6 +1221,7 @@
             '<div class="kpi-note">Terkunci saat approval ditekan</div></div>') +
         '</div>' +
 
+        A.htmlNomorTerakhir(cfg) +
         '<div class="split">' +
         '<div class="card">' +
         '<div class="card-head"><div><h3>Antrean Pengajuan Mahasiswa</h3>' +
@@ -1133,7 +1474,7 @@
         out.push({
           nama: p.placeholder, label: p.label || p.placeholder,
           tipe: p.tipeField || 'text', wajib: p.wajib === true || p.wajib === 'TRUE' || p.wajib === 'true',
-          bantuan: p.bantuan || '',
+          bantuan: A.gabungBantuan(p.bantuan || '', A.hintTerakhir(p.placeholder, p.label)),   // v3.6
           opsi: String(p.opsi || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean)
         });
       });
@@ -1147,7 +1488,7 @@
         out.push({
           nama: p.placeholder, label: p.label || p.placeholder,
           tipe: p.tipeField || 'text', wajib: p.wajib === true || p.wajib === 'TRUE' || p.wajib === 'true',
-          bantuan: p.bantuan || '',
+          bantuan: A.gabungBantuan(p.bantuan || '', A.hintTerakhir(p.placeholder, p.label)),   // v3.6
           opsi: String(p.opsi || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean)
         });
       });
@@ -1157,8 +1498,10 @@
     /* --------------------------------------------- PANEL DETAIL ANTREAN */
 
     panelDetail: function (cfg, r) {
-      var POLA_KHUSUS = /^F_NILAI_SIDANG_|^F_NILAI_SEMPRO(_KUANT)?$|^SKL$|^SK_KELULUSAN$|^LEMBAR_PENGESAHAN$/;
+      var POLA_KHUSUS = /^F_NILAI_SIDANG_|^F_NILAI_SEMPRO|^SKL$|^SK_KELULUSAN$|^LEMBAR_PENGESAHAN$/;
       var d = r.data || {};
+      // v3.6: hanya lembar penilaian sesuai jenis penelitian (backend 3.6 sudah menyaring; ini cadangan)
+      if ((r.jenis === 'SIDANG' || r.jenis === 'SEMPRO') && r.dokumen) r.dokumen = A.saringLembar(r.dokumen, d.jenisPenelitian);
       var master = A.D.master;
       var dosenNidn = (master.dosen || []).filter(function (x) { return String(x.kategori).toUpperCase() === 'NIDN' && x.statusAktif; });
 
@@ -1324,8 +1667,9 @@
             '<span class="grow truncate">' + F.esc(nama) + '</span><span class="badge badge-blue">Otomatis</span></div>' +
             '<div class="hint">Diambil dari ' + F.esc(sumber) + '.</div></div>';
         };
-        var POLA_LEMBAR = sidang ? /^F_NILAI_SIDANG_/ : /^F_NILAI_SEMPRO(_KUANT)?$/;
-        var lembar = (r.dokumen || []).filter(function (x) { return POLA_LEMBAR.test(x.kode); });
+        var POLA_LEMBAR = sidang ? /^F_NILAI_SIDANG_/ : /^F_NILAI_SEMPRO/;
+        var alurL = sidang ? 'SIDANG_JADWAL' : 'SEMPRO_JADWAL';
+        var lembar = (r.dokumen || []).filter(function (x) { return POLA_LEMBAR.test(x.kode) || A.alurDok(x.kode) === alurL; });
         var lembarDibuat = (r.antrean || []).some(function (j) { return POLA_LEMBAR.test(j.kode) && j.status !== 'GAGAL'; });
         var defAdmSidang = (sidang && r.status === 'MENUNGGU') ? A.fieldAdmin('SIDANG', true) : [];
         var jamSelesaiAwal = pg.jamSelesai || (pg.jamJadwal ? '' : (sidang ? '11:00' : '10:30'));
@@ -1475,7 +1819,7 @@
         '</span></div>'
         : '';
 
-      var dokUmum = (r.dokumen || []).filter(function (x) { return !POLA_KHUSUS.test(x.kode); });
+      var dokUmum = (r.dokumen || []).filter(function (x) { return !POLA_KHUSUS.test(x.kode) && !A.isLembar(x.kode); });
       var jobAktif = (r.antrean || []).filter(function (j) { return j.status !== 'GAGAL'; });
       var jobGagal = (r.antrean || []).filter(function (j) { return j.status === 'GAGAL'; });
       var blokTerbit = (dokUmum.length
@@ -1532,6 +1876,13 @@
             ? '<div class="row-wrap mt2"><button class="btn btn-ghost" data-cetak>' + ik('printer', 15) + 'Cetak Ulang</button></div>' : '');
       }
 
+      // v3.6 (Revisi 8): koreksi data yang sudah disetujui + riwayat koreksi
+      var blokKoreksi = (r.status === 'DISETUJUI' && A.dukungKoreksi())
+        ? '<div class="ko-box mt2">' + A.htmlRiwayatKoreksi(d._koreksi) +
+          '<button class="btn btn-ghost btn-block mt1" data-koreksi>' + ik('edit', 15) + 'Koreksi Data &amp; Terbitkan Ulang</button>' +
+          '<div class="tiny muted center mt1">Untuk membetulkan data yang sudah disetujui (IPK, nomor, penguji, judul, tanggal) tanpa mahasiswa mengisi ulang.</div></div>'
+        : '';
+
       // Revisi 4/5 — Seminar Proposal & Sidang Skripsi: tanpa "Dokumen yang akan terbit", Setujui &
       // Dokumen Terbit. Simpan Jadwal sudah menyetujui; tersisa arsip lama, peringatan gagal, dan Tolak.
       if (r.jenis === 'SIDANG' || r.jenis === 'SEMPRO') {
@@ -1547,7 +1898,7 @@
             : (r.status === 'DITOLAK'
               ? '<div class="notice danger mt2">' + ik('alert', 17) + '<span>Ditolak ' + F.tglJam(r.tanggalProses) + '. Alasan: ' + F.esc(r.alasanTolak || '-') + '</span></div>'
               : (r.status === 'DIBATALKAN' ? '<div class="notice mt2">' + ik('info', 17) + '<span>Dibatalkan oleh mahasiswa.</span></div>' : '')));
-        return head + cek + rincian + anggotaHtml + berkas + penguji + bawahSidang + '</div></div>';
+        return head + cek + rincian + anggotaHtml + berkas + penguji + bawahSidang + blokKoreksi + '</div></div>';
       }
 
       // Revisi 5 — Revisi Seminar Proposal: hanya verifikasi, SK & tombol kirim.
@@ -1561,11 +1912,11 @@
             : (r.status === 'DITOLAK'
               ? '<div class="notice danger mt2">' + ik('alert', 17) + '<span>Ditolak ' + F.tglJam(r.tanggalProses) + '. Alasan: ' + F.esc(r.alasanTolak || '-') + '</span></div>'
               : (r.status === 'DISETUJUI' ? '<div class="tiny muted mt2">Diverifikasi ' + F.tglJam(r.tanggalProses) + ' oleh ' + F.esc(r.prosesOleh || '-') + '.</div>' : '')));
-        return head + cek + rincian + berkas + skBlok + bawahRev + '</div></div>';
+        return head + cek + rincian + berkas + skBlok + bawahRev + blokKoreksi + '</div></div>';
       }
 
       return head + cek + rincian + anggotaHtml + berkas + penguji + skBlok +
-        blokRencana + blokTerbit + blokManual + blokAdmin + keputusan + '</div></div>';
+        blokRencana + blokTerbit + blokManual + blokAdmin + keputusan + blokKoreksi + '</div></div>';
     },
 
     /** Predikat dari IPK mengikuti pengaturan PREDIKAT_ATURAN (sama dengan server). */
@@ -1590,9 +1941,12 @@
     },
 
     pasangAksiDetail: function (cfg, r, root) {
-      var dokUmum = (r.dokumen || []).filter(function (x) { return !/^F_NILAI_SIDANG_|^F_NILAI_SEMPRO(_KUANT)?$|^SKL$|^SK_KELULUSAN$|^LEMBAR_PENGESAHAN$/.test(x.kode); });
+      var dokUmum = (r.dokumen || []).filter(function (x) { return !/^F_NILAI_SIDANG_|^F_NILAI_SEMPRO|^SKL$|^SK_KELULUSAN$|^LEMBAR_PENGESAHAN$/.test(x.kode) && !A.isLembar(x.kode); });
       S.Dok.pasang(root.querySelector('[data-dok-umum]'), dokUmum);
-      S.Dok.pasang(root.querySelector('[data-lembar]'), (r.dokumen || []).filter(function (x) { return /^F_NILAI_SIDANG_|^F_NILAI_SEMPRO(_KUANT)?$/.test(x.kode); }));
+      S.Dok.pasang(root.querySelector('[data-lembar]'), (r.dokumen || []).filter(function (x) { return /^F_NILAI_SIDANG_|^F_NILAI_SEMPRO/.test(x.kode) || A.isLembar(x.kode); }));
+      // v3.6: Koreksi & Terbitkan Ulang
+      var bKo = root.querySelector('[data-koreksi]');
+      if (bKo) bKo.onclick = function () { A.bukaKoreksi(cfg, r); };
 
       // v3.3: pratinjau / cetak / kirim per dokumen (SK, Kartu, SKL, Lembar Pengesahan, SKK)
       var cariDok = function (kode) { return (r.dokumen || []).filter(function (x) { return x.kode === kode; })[0]; };
@@ -2049,7 +2403,11 @@
                 '<button class="btn btn-danger" data-kl-revisi>' + ik('refresh', 15) + 'Minta Revisi</button></div>'
               : '<div class="small muted">Tombol ACC aktif setelah mahasiswa mengirim berkas Tahap 1 &amp; 2.</div>')) +
           '</div></div>' +
+          (k.tahap3Status === 'SIAP' && A.dukungKoreksi()
+            ? '<button class="btn btn-ghost btn-block mt2" data-kl-koreksi>' + ik('edit', 15) + 'Koreksi Data &amp; Terbitkan Ulang</button>' : '') +
           '</div></div>';
+        var bKk = box.querySelector('[data-kl-koreksi]');
+        if (bKk) bKk.onclick = function () { A.bukaKoreksiKelulusan(k); };
 
         [1, 2].forEach(function (n) {
           var bf = box.querySelector('[data-kl-berkas="' + n + '"]');
@@ -3389,7 +3747,7 @@
           '<div>' + ik('user', 12) + ' Mahasiswa: ' + (d.tampilMahasiswa === 'TIDAK'
             ? '<span class="badge badge-gray">' + ik('lock', 10) + ' Khusus admin</span>'
             : (d.tampilMahasiswa === 'KIRIM' ? '<span class="badge badge-amber">Setelah dikirim admin</span>' : '<span class="badge badge-green">Tampil</span>')) +
-          (d.blanko ? ' <span class="badge badge-blue">' + ik('printer', 10) + ' Blanko</span>' : '') + '</div>' +
+          (d.blanko ? ' <span class="badge badge-blue">' + ik('printer', 10) + ' Blanko</span>' : '') + A.badgeVarian(d) + '</div>' +
           '</div>' +
           '<div class="dc-aksi">' +
           '<button class="btn btn-ghost btn-sm" data-edit="' + F.esc(d.kode) + '">' + ik('edit', 13) + ' Ubah</button>' +
