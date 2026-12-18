@@ -213,6 +213,12 @@
     },
     hintTerakhir: function (nama, label) {
       var ni = A.D && A.D.nomorInfo;
+      var mk = /^nomor_surat__(.+)$/.exec(String(nama || ''));   // v3.6.2: kotak nomor satu dokumen
+      if (mk && ni && ni.dokumen && ni.dokumen[mk[1]]) {
+        var nd = ni.dokumen[mk[1]];
+        if (nd.nomor || nd.berikut) return (nd.nomor ? 'Terakhir: ' + nd.nomor + (nd.nama ? ' (' + nd.nama + ')' : '') : '') +
+          (nd.berikut ? (nd.nomor ? ' — ' : '') + 'berikutnya: ' + nd.berikut : '');
+      }
       if (!ni || !ni.isian || !A.polaNomor(nama, label)) return '';
       var x = ni.isian[nama];
       if (!x) return '';
@@ -240,7 +246,7 @@
       var sudah = {};
       alur.forEach(function (a) {
         A.fieldAdmin(a, false).forEach(function (f) {
-          if (sudah[f.nama]) return;
+          if (sudah[f.nama] || /^nomor_surat__/.test(f.nama)) return;   // v3.6.2: sudah tampil di kartu dokumennya
           sudah[f.nama] = true;
           var h = (ni.isian || {})[f.nama];
           if (!h || !A.polaNomor(f.nama, f.label)) return;
@@ -275,6 +281,7 @@
     htmlBedaNomorDok: function (dok) {
       if (!dok || !dok.nomorCetak) return '';
       return '<div class="nomor-beda">' + ik('alert', 12) + ' Di surat: <span class="mono">' + F.esc(dok.nomorCetak) + '</span>' +
+        (dok.nomorTindakan === 'TERBIT_ULANG' ? ' <span>(nomor dokumen lain — perlu dibuat ulang)</span>' : '') +
         ' <button class="btn btn-ghost btn-sm" data-samakan="' + F.esc(dok.kode) + '">Samakan</button></div>';
     },
 
@@ -295,25 +302,35 @@
         });
         if (!daftar.length) { UI.toast('Semua nomor surat sudah sama dengan catatan sistem.', 'ok'); A.muat(); return; }
         var isi = daftar.map(function (x, i) {
+          var ulang = x.tindakan === 'TERBIT_ULANG';   // v3.6.2: PDF memuat nomor dokumen lain → dibuat ulang
           return '<div class="ko-dok"><input type="checkbox" data-sn="' + i + '"' + (x.bentrok ? '' : ' checked') + ' style="margin-top:4px">' +
-            '<div style="min-width:0"><div class="bold small">' + F.esc(x.nama) + ' <span class="muted mono" style="font-weight:500">' + F.esc(x.nim) + '</span></div>' +
-            '<div class="tiny muted">' + F.esc(x.namaDokumen) + (x.jenisLabel ? ' • ' + F.esc(x.jenisLabel) : '') + (x.dari ? ' • diketik di kotak “' + F.esc(x.dari) + '”' : '') + '</div>' +
-            '<div class="grid-2 mt1">' +
-            '<div class="field" style="margin:0"><label class="tiny">Tercatat di sistem</label><div class="mono small" style="text-decoration:line-through;color:var(--muted);padding-top:6px">' + F.esc(x.tercatat || '—') + '</div></div>' +
-            '<div class="field" style="margin:0"><label class="tiny">Nomor di surat (PDF)</label><input class="input mono" data-sn-nomor="' + i + '" maxlength="80" value="' + F.esc(x.diSurat) + '"></div>' +
-            '</div>' +
+            '<div style="min-width:0"><div class="bold small">' + F.esc(x.nama) + ' <span class="muted mono" style="font-weight:500">' + F.esc(x.nim) + '</span>' +
+            (ulang ? ' <span class="badge badge-amber">Dibuat ulang</span>' : ' <span class="badge badge-gray">Catatan disamakan</span>') + '</div>' +
+            '<div class="tiny muted">' + F.esc(x.namaDokumen) + (x.jenisLabel ? ' • ' + F.esc(x.jenisLabel) : '') + (x.dari && !ulang ? ' • diketik di kotak “' + F.esc(x.dari) + '”' : '') + '</div>' +
+            (ulang
+              ? '<div class="nomor-beda mt1">' + ik('alert', 12) + ' PDF ini memuat nomor <span class="mono">' + F.esc(x.diSurat) + '</span>' +
+                (x.milikNomorDiSurat ? ' — nomor ' + F.esc(x.milikNomorDiSurat) : ' — nomor dokumen lain') + '. Dokumen dibuat ulang dengan nomornya sendiri (tanggal asli, tanpa pemberitahuan).</div>' +
+                '<div class="grid-2 mt1">' +
+                '<div class="field" style="margin:0"><label class="tiny">Tercatat di sistem</label><div class="mono small" style="padding-top:6px">' + F.esc(x.tercatat || '—') + '</div></div>' +
+                '<div class="field" style="margin:0"><label class="tiny">Nomor untuk dokumen ini</label><input class="input mono" data-sn-nomor="' + i + '" maxlength="80" value="' + F.esc(x.nomorBaru || x.tercatat) + '"></div>' +
+                '</div>'
+              : '<div class="grid-2 mt1">' +
+                '<div class="field" style="margin:0"><label class="tiny">Tercatat di sistem</label><div class="mono small" style="text-decoration:line-through;color:var(--muted);padding-top:6px">' + F.esc(x.tercatat || '—') + '</div></div>' +
+                '<div class="field" style="margin:0"><label class="tiny">Nomor di surat (PDF)</label><input class="input mono" data-sn-nomor="' + i + '" maxlength="80" value="' + F.esc(x.diSurat) + '"></div>' +
+                '</div>') +
             (x.bentrok ? '<div class="nomor-beda mt1">' + ik('alert', 12) + ' Nomor ini juga tercetak pada ' + F.esc(x.bentrok) + ' — periksa kedua surat.</div>' : '') +
             (x.fileId ? '<button class="btn btn-ghost btn-sm mt1" data-sn-pv="' + i + '">' + ik('eye', 13) + 'Lihat surat</button>' : '') +
             '</div></div>';
         }).join('');
         UI.modal({
           judul: 'Samakan Nomor Surat',
-          sub: daftar.length + ' surat — catatan sistem mengikuti nomor yang tercetak di surat',
+          sub: daftar.length + ' surat — nomor di sistem & di surat dibuat sama',
           lebar: true,
           isi:
-            '<div class="notice mb2" style="font-size:12.5px">' + ik('info', 16) + '<span>Surat (PDF) yang sudah dikirim ke mahasiswa <b>tidak diubah</b> dan mahasiswa tidak menerima pemberitahuan. ' +
-            'Yang diperbarui: nomor di panel admin, akun mahasiswa, Cek Keaslian, rekap No. SKK/No. SKL, dan kartu Nomor Terakhir. ' +
-            'Bila nomor di PDF berbeda dengan kolom kanan, ketik sesuai PDF.</span></div>' +
+            '<div class="notice mb2" style="font-size:12.5px">' + ik('info', 16) + '<span><b>Catatan disamakan</b>: PDF sudah benar, yang diperbarui hanya nomor di panel admin, akun mahasiswa, ' +
+            'Cek Keaslian &amp; rekap. PDF yang sudah dikirim tidak diubah. Bila nomor di PDF berbeda dengan kolom kanan, ketik sesuai PDF.<br>' +
+            '<b>Dibuat ulang</b>: PDF terlanjur memuat nomor dokumen lain (mis. nomor SKL tercetak di SKK), jadi dibuat ulang dengan nomornya sendiri, ' +
+            'bertanggal asli. Mahasiswa tidak menerima pemberitahuan.</span></div>' +
             (daftar.length > 1 ? '<label class="check mb2"><input type="checkbox" data-sn-semua checked><span class="small">Pilih semua</span></label>' : '') +
             '<div style="max-height:56vh;overflow:auto;padding-right:4px">' + isi + '</div>',
           kaki: '<button class="btn btn-ghost" data-tutup>Batal</button><button class="btn btn-primary" data-sn-simpan>' + ik('check', 15) + 'Samakan yang Dicentang</button>',
@@ -342,7 +359,7 @@
                 if (!r.success) return UI.toast(r.message, 'error');
                 UI.tutupModal();
                 UI.toast(r.message, (r.data && r.data.lewati && r.data.lewati.length) ? 'warn' : 'ok', 'Samakan Nomor');
-                A.muat();
+                if (r.data && r.data.ids && r.data.ids.length) A.prosesLatar(r.data.ids); else A.muat();   // v3.6.2: PDF dibuat ulang di latar
               });
             };
           }
@@ -440,7 +457,11 @@
       var adm = d._admin || {};
       alurAdm.forEach(function (a) { A.fieldAdmin(a, false).forEach(function (f) { if (!sudahAdm[f.nama]) { sudahAdm[f.nama] = true; defAdm.push(f); } }); });
       Object.keys(adm).forEach(function (k) { if (!sudahAdm[k] && typeof adm[k] !== 'object') { sudahAdm[k] = true; defAdm.push({ nama: k, label: k.replace(/_/g, ' '), tipe: 'text', opsi: [] }); } });
-      defAdm = defAdm.filter(function (f) { return ['ipk', 'predikat', 'hari_yudisium'].indexOf(f.nama) < 0; }).map(function (f) {
+      var adaPerDok = defAdm.some(function (f) { return /^nomor_surat__/.test(f.nama); });
+      defAdm = defAdm.filter(function (f) {
+        if (/^nomor_surat__/.test(f.nama) || (adaPerDok && f.nama === 'nomor_surat')) return false;   // v3.6.2: diatur di kolom Nomor tiap dokumen
+        return ['ipk', 'predikat', 'hari_yudisium'].indexOf(f.nama) < 0;
+      }).map(function (f) {
         var g = Object.assign({}, f);
         g.wajib = false;
         g.nilai = adm[f.nama] === undefined ? '' : String(adm[f.nama]);
@@ -466,8 +487,8 @@
           '<div style="min-width:0"><div class="bold small">' + F.esc(x.nama) + ' ' +
           (x.tampilMahasiswa ? '<span class="badge badge-green">Tampil di mahasiswa</span>' : '<span class="badge badge-gray">' + ik('lock', 10) + ' Khusus admin</span>') + '</div>' +
           '<div class="grid-2 mt1">' +
-          (bernomor ? '<div class="field" style="margin:0"><label class="tiny">Nomor</label><input class="input mono" data-ko-nomor="' + F.esc(x.kode) + '" maxlength="80" value="' + F.esc(x.nomorCetak || x.nomor) + '">' +
-            (x.nomorCetak ? '<div class="hint">Nomor di surat (tercatat ' + F.esc(x.nomor) + ' akan ikut disamakan).</div>' : '') +
+          (bernomor ? '<div class="field" style="margin:0"><label class="tiny">Nomor</label><input class="input mono" data-ko-nomor="' + F.esc(x.kode) + '" maxlength="80" value="' + F.esc(x.nomorResmi || x.nomor) + '">' +
+            (x.nomorResmi ? '<div class="hint">Tercatat ' + F.esc(x.nomor) + ' — akan ikut disamakan.</div>' : '') +
             (tr ? '<div class="hint">Nomor terakhir jenis ini: <span class="mono">' + F.esc(tr) + '</span></div>' : '') + '</div>'
             : '<div class="tiny muted" style="align-self:center">Tanpa nomor surat</div>') +
           '<div class="field" style="margin:0"><label class="tiny">Tanggal pada dokumen</label><input class="input" type="date" data-ko-tgl="' + F.esc(x.kode) + '" value="' + tglAsli + '">' +
@@ -1563,10 +1584,27 @@
 
     /** Kolom yang wajib dilengkapi admin, diambil dari peta placeholder. */
     fieldAdmin: function (alur, hanyaOtomatis) {
-      var kode = A.dokumenAlur(alur, hanyaOtomatis).map(function (d) { return d.kode; });
+      var dokAlur = A.dokumenAlur(alur, hanyaOtomatis);
+      var kode = dokAlur.map(function (d) { return d.kode; });
+      var peta = (A.D && A.D.master.peta) || [];
+      // v3.6.2: {{nomor_surat}} "Input admin" dipakai beberapa dokumen (mis. SKL & SKK) → satu kotak per dokumen
+      var pisahNo = !!(A.D && A.D.fitur && A.D.fitur.nomorPerDok) && peta.filter(function (p) {
+        return kode.indexOf(p.kodeDokumen) >= 0 && p.sumber === 'ADMIN' && p.placeholder === 'nomor_surat';
+      }).length > 1;
+      var namaDok = {};
+      dokAlur.forEach(function (d) { namaDok[d.kode] = d.nama; });
       var out = [], sudah = {};
-      ((A.D && A.D.master.peta) || []).forEach(function (p) {
+      peta.forEach(function (p) {
         if (kode.indexOf(p.kodeDokumen) < 0 || p.sumber !== 'ADMIN') return;
+        if (pisahNo && p.placeholder === 'nomor_surat') {
+          var nm = 'nomor_surat__' + p.kodeDokumen;
+          out.push({
+            nama: nm, label: (p.label || 'Nomor Surat') + ' — ' + (namaDok[p.kodeDokumen] || p.kodeDokumen), tipe: 'text',
+            wajib: p.wajib === true || p.wajib === 'TRUE' || p.wajib === 'true',
+            bantuan: A.gabungBantuan(p.bantuan || '', A.hintTerakhir(nm, p.label)), opsi: []
+          });
+          return;
+        }
         if (sudah[p.placeholder]) return;
         sudah[p.placeholder] = true;
         out.push({
