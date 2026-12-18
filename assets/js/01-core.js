@@ -9,7 +9,7 @@
 
   var CFG = global.APP_CONFIG;
   /** Versi frontend (dipakai untuk cache-busting modul yang dimuat belakangan). */
-  var VER = '3.6.0';
+  var VER = '3.6.1';
 
   /* ======================================================================
      1. API CLIENT — gas-instant-ux-pro
@@ -890,7 +890,11 @@
           '<div class="dok-nama truncate">' + F.esc(d.nama) + '</div>' +
           '<div class="tiny mono muted">' + F.esc(d.nomor || 'Tanpa nomor surat') +
           (d.tampilMahasiswa === false ? ' <span class="badge badge-gray" style="font-family:var(--ff);margin-left:4px">' + ik('lock', 10) + ' Khusus admin</span>' : '') +
-          '</div></div>' +
+          '</div>' +
+          // v3.6.1 (admin): nomor yang tercetak di surat berbeda dengan catatan → tombol Samakan
+          (d.nomorCetak ? '<div class="nomor-beda">' + ik('alert', 12) + ' Di surat: <span class="mono">' + F.esc(d.nomorCetak) + '</span> ' +
+            '<button class="btn btn-ghost btn-sm" data-samakan="' + F.esc(d.kode) + '">Samakan</button></div>' : '') +
+          '</div>' +
           '<button class="btn btn-ghost' + k + '" data-pv="' + i + '" title="Pratinjau">' + ik('eye', 14) + '</button>' +
           '<button class="btn btn-soft' + k + '" data-dl="' + i + '" title="Unduh">' + ik('download', 14) + '</button>' +
           '</div>';

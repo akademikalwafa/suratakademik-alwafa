@@ -1537,3 +1537,16 @@ table.tbl tr:last-child td { border-bottom: none; }
   .nomor-terakhir summary { padding: 12px 14px; }
   .ko-dok .grid-2 { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   v3.6.1 — Nomor Resmi Dokumen (nomor di surat = nomor tercatat)
+   ========================================================================== */
+.nomor-beda { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; font-size: 11.5px; color: var(--amber-600); }
+.nomor-beda .mono { font-weight: 700; overflow-wrap: anywhere; }
+.nomor-beda .btn { padding: 2px 8px; font-size: 11px; min-height: 0; }
+.nomor-beda-box { align-items: center; flex-wrap: wrap; }
+.nomor-beda-box .grow { flex: 1 1 320px; min-width: 0; }
+.nomor-beda-box .btn { flex: none; }
+@media (max-width: 640px) {
+  .nomor-beda-box .btn { width: 100%; justify-content: center; }
+}

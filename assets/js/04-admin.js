@@ -216,7 +216,8 @@
       if (!ni || !ni.isian || !A.polaNomor(nama, label)) return '';
       var x = ni.isian[nama];
       if (!x) return '';
-      return 'Terakhir diisi: ' + x.nilai + ' (' + (x.nama || x.nim) + (x.tanggal ? ', ' + F.tgl(x.tanggal, true) : '') + ')';
+      return 'Terakhir diisi: ' + x.nilai + ' (' + (x.nama || x.nim) + (x.tanggal ? ', ' + F.tgl(x.tanggal, true) : '') + ')' +
+        (x.berikut ? ' — berikutnya: ' + x.berikut : '');   // v3.6.1
     },
     gabungBantuan: function (a, b) { return [a, b].filter(Boolean).join(' • '); },
 
@@ -245,7 +246,8 @@
           if (!h || !A.polaNomor(f.nama, f.label)) return;
           isi.push('<div class="nt-item manual"><div class="nt-l">' + F.esc(f.label) + ' <span class="badge badge-gray">diketik manual</span></div>' +
             '<div class="nt-v mono">' + F.esc(h.nilai) + '</div>' +
-            '<div class="tiny muted">' + F.esc(h.nama || h.nim || '') + (h.tanggal ? ' • ' + F.tgl(h.tanggal, true) : '') + '</div></div>');
+            '<div class="tiny muted">' + F.esc(h.nama || h.nim || '') + (h.tanggal ? ' • ' + F.tgl(h.tanggal, true) : '') + '</div>' +
+            (h.berikut ? '<div class="tiny mt1">Berikutnya: <span class="mono">' + F.esc(h.berikut) + '</span></div>' : '') + '</div>');
         });
       });
       if (!isi.length) return '';
@@ -254,6 +256,98 @@
         '<div class="tiny muted">Acuan saat mengetik nomor surat secara manual — diperbarui setiap kali dokumen terbit.</div></div>' +
         '<span class="badge badge-gray">' + isi.length + '</span></summary>' +
         '<div class="nt-grid">' + isi.join('') + '</div></details>';
+    },
+
+    /* ------------------------------------------------ v3.6.1: Samakan Nomor */
+
+    /** Peringatan: ada surat lama yang nomor tercetaknya berbeda dengan catatan sistem. */
+    htmlNomorBeda: function () {
+      var d = A.D || {};
+      if (!d.fitur || !d.fitur.samakanNomor || !(d.nomorBeda > 0)) return '';
+      return '<div class="notice warn mb2 nomor-beda-box">' + ik('alert', 17) +
+        '<span class="grow"><b>' + d.nomorBeda + ' surat bernomor berbeda dengan catatan sistem.</b> ' +
+        'Nomor yang Anda ketik tercetak di surat, tetapi sistem masih mencatat nomor hitungannya sendiri. ' +
+        'Samakan agar tampilan admin, Cek Keaslian, dan rekap memakai nomor yang ada di surat — PDF tidak diubah.</span>' +
+        '<button class="btn btn-sm btn-dark" data-buka-samakan style="flex:none">' + ik('check', 14) + 'Periksa &amp; Samakan</button></div>';
+    },
+
+    /** Baris kecil di bawah nomor dokumen: "Di surat: …" + tombol Samakan. */
+    htmlBedaNomorDok: function (dok) {
+      if (!dok || !dok.nomorCetak) return '';
+      return '<div class="nomor-beda">' + ik('alert', 12) + ' Di surat: <span class="mono">' + F.esc(dok.nomorCetak) + '</span>' +
+        ' <button class="btn btn-ghost btn-sm" data-samakan="' + F.esc(dok.kode) + '">Samakan</button></div>';
+    },
+
+    pasangSamakan: function (root, idPengajuan) {
+      if (!root) return;
+      if (idPengajuan) Array.prototype.forEach.call(root.querySelectorAll('[data-samakan]'), function (b) {
+        b.onclick = function () { A.bukaSamakanNomor({ idPengajuan: idPengajuan, kode: b.getAttribute('data-samakan') }); };
+      });
+    },
+
+    /** Daftar surat yang nomornya berbeda → centang → samakan catatan dengan nomor di surat. */
+    bukaSamakanNomor: function (saring) {
+      UI.toast('Memeriksa nomor surat…', 'info');
+      API.kirim('periksaNomor', {}).then(function (res) {
+        if (!res.success) return UI.toast(res.message, 'error');
+        var daftar = (res.data.daftar || []).filter(function (x) {
+          return !saring || (x.idPengajuan === saring.idPengajuan && x.kode === saring.kode);
+        });
+        if (!daftar.length) { UI.toast('Semua nomor surat sudah sama dengan catatan sistem.', 'ok'); A.muat(); return; }
+        var isi = daftar.map(function (x, i) {
+          return '<div class="ko-dok"><input type="checkbox" data-sn="' + i + '"' + (x.bentrok ? '' : ' checked') + ' style="margin-top:4px">' +
+            '<div style="min-width:0"><div class="bold small">' + F.esc(x.nama) + ' <span class="muted mono" style="font-weight:500">' + F.esc(x.nim) + '</span></div>' +
+            '<div class="tiny muted">' + F.esc(x.namaDokumen) + (x.jenisLabel ? ' • ' + F.esc(x.jenisLabel) : '') + (x.dari ? ' • diketik di kotak “' + F.esc(x.dari) + '”' : '') + '</div>' +
+            '<div class="grid-2 mt1">' +
+            '<div class="field" style="margin:0"><label class="tiny">Tercatat di sistem</label><div class="mono small" style="text-decoration:line-through;color:var(--muted);padding-top:6px">' + F.esc(x.tercatat || '—') + '</div></div>' +
+            '<div class="field" style="margin:0"><label class="tiny">Nomor di surat (PDF)</label><input class="input mono" data-sn-nomor="' + i + '" maxlength="80" value="' + F.esc(x.diSurat) + '"></div>' +
+            '</div>' +
+            (x.bentrok ? '<div class="nomor-beda mt1">' + ik('alert', 12) + ' Nomor ini juga tercetak pada ' + F.esc(x.bentrok) + ' — periksa kedua surat.</div>' : '') +
+            (x.fileId ? '<button class="btn btn-ghost btn-sm mt1" data-sn-pv="' + i + '">' + ik('eye', 13) + 'Lihat surat</button>' : '') +
+            '</div></div>';
+        }).join('');
+        UI.modal({
+          judul: 'Samakan Nomor Surat',
+          sub: daftar.length + ' surat — catatan sistem mengikuti nomor yang tercetak di surat',
+          lebar: true,
+          isi:
+            '<div class="notice mb2" style="font-size:12.5px">' + ik('info', 16) + '<span>Surat (PDF) yang sudah dikirim ke mahasiswa <b>tidak diubah</b> dan mahasiswa tidak menerima pemberitahuan. ' +
+            'Yang diperbarui: nomor di panel admin, akun mahasiswa, Cek Keaslian, rekap No. SKK/No. SKL, dan kartu Nomor Terakhir. ' +
+            'Bila nomor di PDF berbeda dengan kolom kanan, ketik sesuai PDF.</span></div>' +
+            (daftar.length > 1 ? '<label class="check mb2"><input type="checkbox" data-sn-semua checked><span class="small">Pilih semua</span></label>' : '') +
+            '<div style="max-height:56vh;overflow:auto;padding-right:4px">' + isi + '</div>',
+          kaki: '<button class="btn btn-ghost" data-tutup>Batal</button><button class="btn btn-primary" data-sn-simpan>' + ik('check', 15) + 'Samakan yang Dicentang</button>',
+          siap: function (box) {
+            var semua = box.querySelector('[data-sn-semua]');
+            if (semua) semua.onchange = function () {
+              Array.prototype.forEach.call(box.querySelectorAll('[data-sn]'), function (c) { c.checked = semua.checked; });
+            };
+            Array.prototype.forEach.call(box.querySelectorAll('[data-sn-pv]'), function (b) {
+              var x = daftar[parseInt(b.getAttribute('data-sn-pv'), 10)];
+              b.onclick = function () { S.Dok.pratinjau({ fileId: x.fileId, nama: x.namaDokumen + ' — ' + x.nama, nomor: x.diSurat }); };
+            });
+            box.querySelector('[data-sn-simpan]').onclick = function (ev) {
+              var items = [];
+              Array.prototype.forEach.call(box.querySelectorAll('[data-sn]'), function (c) {
+                if (!c.checked) return;
+                var i = parseInt(c.getAttribute('data-sn'), 10), x = daftar[i];
+                var n = box.querySelector('[data-sn-nomor="' + i + '"]').value.trim();
+                items.push({ idPengajuan: x.idPengajuan, kode: x.kode, nomor: n || x.diSurat });
+              });
+              if (!items.length) return UI.toast('Centang minimal satu surat.', 'error');
+              var btn = ev.currentTarget;
+              UI.sibuk(btn, true, 'Menyamakan…');
+              API.kirim('samakanNomor', { items: items }).then(function (r) {
+                UI.sibuk(btn, false);
+                if (!r.success) return UI.toast(r.message, 'error');
+                UI.tutupModal();
+                UI.toast(r.message, (r.data && r.data.lewati && r.data.lewati.length) ? 'warn' : 'ok', 'Samakan Nomor');
+                A.muat();
+              });
+            };
+          }
+        });
+      });
     },
 
     /** Riwayat koreksi sebuah pengajuan (tersimpan di dataJson._koreksi). */
@@ -372,7 +466,8 @@
           '<div style="min-width:0"><div class="bold small">' + F.esc(x.nama) + ' ' +
           (x.tampilMahasiswa ? '<span class="badge badge-green">Tampil di mahasiswa</span>' : '<span class="badge badge-gray">' + ik('lock', 10) + ' Khusus admin</span>') + '</div>' +
           '<div class="grid-2 mt1">' +
-          (bernomor ? '<div class="field" style="margin:0"><label class="tiny">Nomor</label><input class="input mono" data-ko-nomor="' + F.esc(x.kode) + '" maxlength="80" value="' + F.esc(x.nomor) + '">' +
+          (bernomor ? '<div class="field" style="margin:0"><label class="tiny">Nomor</label><input class="input mono" data-ko-nomor="' + F.esc(x.kode) + '" maxlength="80" value="' + F.esc(x.nomorCetak || x.nomor) + '">' +
+            (x.nomorCetak ? '<div class="hint">Nomor di surat (tercatat ' + F.esc(x.nomor) + ' akan ikut disamakan).</div>' : '') +
             (tr ? '<div class="hint">Nomor terakhir jenis ini: <span class="mono">' + F.esc(tr) + '</span></div>' : '') + '</div>'
             : '<div class="tiny muted" style="align-self:center">Tanpa nomor surat</div>') +
           '<div class="field" style="margin:0"><label class="tiny">Tanggal pada dokumen</label><input class="input" type="date" data-ko-tgl="' + F.esc(x.kode) + '" value="' + tglAsli + '">' +
@@ -895,6 +990,7 @@
           ? '<div class="notice warn mb2">' + ik('alert', 17) + '<span><b>Pembaruan Revisi 7 belum diterapkan.</b> ' +
             'Jalankan fungsi <span class="mono">migrasiStruktur()</span> lalu <span class="mono">setupV35()</span> sekali dari editor Apps Script ' +
             '(lihat Panduan bagian D11) — kolom Judul Jurnal &amp; Lembar Penilaian Kuantitatif ditambahkan tanpa mengubah data.</span></div>' : '') +
+        A.htmlNomorBeda() +   // v3.6.1
 
         '<div class="kpi-grid mb3 kpi-dash">' + kpi.map(function (x) {
           return '<div class="kpi ' + x[3] + (x[3] === 'k-navy' ? ' dark' : '') + (x[5] ? ' ' + x[5] : '') + '">' +
@@ -1221,6 +1317,7 @@
             '<div class="kpi-note">Terkunci saat approval ditekan</div></div>') +
         '</div>' +
 
+        A.htmlNomorBeda() +
         A.htmlNomorTerakhir(cfg) +
         '<div class="split">' +
         '<div class="card">' +
@@ -1397,7 +1494,8 @@
       return '<div class="dok-item" style="flex-wrap:wrap"><span class="dok-ic">' + ik(ikon || 'doc', 16) + '</span>' +
         '<div class="grow" style="min-width:170px"><div class="dok-nama">' + F.esc(dok.nama) + '</div>' +
         '<div class="tiny mono muted">' + F.esc(dok.nomor || 'Tanpa nomor') +
-        (khususAdmin ? ' <span class="badge badge-gray" style="font-family:var(--ff)">' + ik('lock', 10) + ' Khusus admin</span>' : '') + '</div></div>' +
+        (khususAdmin ? ' <span class="badge badge-gray" style="font-family:var(--ff)">' + ik('lock', 10) + ' Khusus admin</span>' : '') + '</div>' +
+        A.htmlBedaNomorDok(dok) + '</div>' +
         '<div class="row-wrap" style="gap:6px;margin-left:auto">' +
         '<button class="btn btn-ghost btn-sm" data-pv-dok="' + F.esc(dok.kode) + '">' + ik('eye', 14) + 'Pratinjau</button>' +
         (khususAdmin ? '<button class="btn btn-soft btn-sm" data-cetak-dok="' + F.esc(dok.kode) + '">' + ik('printer', 14) + 'Cetak</button>'
@@ -1944,6 +2042,7 @@
       var dokUmum = (r.dokumen || []).filter(function (x) { return !/^F_NILAI_SIDANG_|^F_NILAI_SEMPRO|^SKL$|^SK_KELULUSAN$|^LEMBAR_PENGESAHAN$/.test(x.kode) && !A.isLembar(x.kode); });
       S.Dok.pasang(root.querySelector('[data-dok-umum]'), dokUmum);
       S.Dok.pasang(root.querySelector('[data-lembar]'), (r.dokumen || []).filter(function (x) { return /^F_NILAI_SIDANG_|^F_NILAI_SEMPRO/.test(x.kode) || A.isLembar(x.kode); }));
+      A.pasangSamakan(root, r.id);   // v3.6.1
       // v3.6: Koreksi & Terbitkan Ulang
       var bKo = root.querySelector('[data-koreksi]');
       if (bKo) bKo.onclick = function () { A.bukaKoreksi(cfg, r); };
@@ -4140,9 +4239,13 @@
           TIPE.map(function (t) {
             return '<option value="' + t[0] + '"' + (x.tipeField === t[0] ? ' selected' : '') + '>' + t[1] + '</option>';
           }).join('') + '</select></div>' +
-          '<label class="check" style="padding-bottom:9px"><input type="checkbox" data-f="wajib"' +
+          '<div style="display:flex;flex-direction:column;gap:2px;padding-bottom:4px">' +
+          '<label class="check"><input type="checkbox" data-f="wajib"' +
           ((x.wajib === true || x.wajib === 'TRUE' || x.wajib === 'true') ? ' checked' : '') + '><span class="tiny">Wajib</span></label>' +
-          '</div>';
+          // v3.6.1: isian admin ini = nomor surat dokumen (tercetak = tercatat)
+          '<label class="check" data-nomor-resmi' + (x.sumber === 'ADMIN' ? '' : ' style="display:none"') + ' title="Centang bila kotak ini berisi nomor surat dokumen ini (mis. No SKL). Nomor yang diketik menjadi nomor resmi: tampil di admin, akun mahasiswa &amp; Cek Keaslian.">' +
+          '<input type="checkbox" data-f="nomorResmi"' + (x.sumber === 'ADMIN' && (x.fieldAuto === 'nomor_surat' || x.placeholder === 'nomor_surat') ? ' checked' : '') + '><span class="tiny">Nomor surat</span></label>' +
+          '</div></div>';
       }
 
       UI.modal({
@@ -4153,12 +4256,20 @@
           ? '<div class="notice mb2" style="font-size:12.5px">' + ik('info', 16) +
           '<span><b>Otomatis</b> = diisi sistem dari data induk (nama, NIM, prodi, nomor surat, tanggal). ' +
           '<b>Input mahasiswa</b> = muncul sebagai kolom pada formulir pengajuan. ' +
-          '<b>Input admin</b> = diisi BAAK saat memproses.</span></div>' +
+          '<b>Input admin</b> = diisi BAAK saat memproses. Centang <b>Nomor surat</b> pada kotak isian admin yang berisi nomor surat dokumen ini ' +
+          '(mis. No SKL) agar nomor yang diketik menjadi nomor resmi — sama di surat, panel admin &amp; Cek Keaslian.</span></div>' +
           '<div style="max-height:52vh;overflow:auto;padding-right:4px">' + peta.map(baris).join('') + '</div>'
           : UI.kosong('Belum Ada Placeholder', 'Tautkan template Google Doc terlebih dahulu pada tab Template.', 'grid'),
         kaki: '<button class="btn btn-ghost" data-tutup>Tutup</button>' +
           (peta.length ? '<button class="btn btn-primary" id="pt-simpan">' + ik('check', 15) + 'Simpan Pemetaan</button>' : ''),
         siap: function (box) {
+          // v3.6.1: pilihan "Nomor surat" hanya untuk kotak "Input admin"
+          Array.prototype.forEach.call(box.querySelectorAll('.peta-row [data-f="sumber"]'), function (sel) {
+            sel.addEventListener('change', function () {
+              var lb = sel.closest('.peta-row').querySelector('[data-nomor-resmi]');
+              if (lb) lb.style.display = sel.value === 'ADMIN' ? '' : 'none';
+            });
+          });
           var b = box.querySelector('#pt-simpan');
           if (!b) return;
           b.onclick = function (ev) {
@@ -4167,11 +4278,14 @@
               var id = row.getAttribute('data-id');
               var asli = null;
               peta.forEach(function (x) { if (x.id === id) asli = x; });
+              var sm = row.querySelector('[data-f="sumber"]').value, cbNo = row.querySelector('[data-f="nomorResmi"]');
+              var fa = asli.fieldAuto || asli.placeholder;
+              if (sm === 'ADMIN') fa = (cbNo && cbNo.checked) ? 'nomor_surat' : asli.placeholder;   // v3.6.1
               items.push({
                 id: id, placeholder: asli.placeholder,
                 label: row.querySelector('[data-f="label"]').value.trim(),
-                sumber: row.querySelector('[data-f="sumber"]').value,
-                fieldAuto: asli.fieldAuto || asli.placeholder,
+                sumber: sm,
+                fieldAuto: fa,
                 tipeField: row.querySelector('[data-f="tipeField"]').value,
                 opsi: asli.opsi || '',
                 wajib: row.querySelector('[data-f="wajib"]').checked,
@@ -4675,5 +4789,11 @@
   };
 
   S.Admin = A;
+
+  // v3.6.1: tombol "Periksa & Samakan" (dashboard & setiap antrean) — satu pendengar untuk semua.
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-buka-samakan]') : null;
+    if (b) { e.preventDefault(); A.bukaSamakanNomor(); }
+  });
 
 })(window.SIAKAD);
